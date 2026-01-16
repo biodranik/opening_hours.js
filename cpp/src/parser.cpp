@@ -219,7 +219,7 @@ void Parser::process_year_selector() {
     }
 
     // After year, could be colon separator then other selectors
-    (void)match(TokenType::Colon);  // Optional separator for readability
+    (void)match_any({TokenType::Colon, TokenType::TimeSep});  // Optional separator for readability
 
     state_ = determine_selector_type();
 }
@@ -276,7 +276,7 @@ void Parser::process_month_selector() {
         }
     }
 
-    (void)match(TokenType::Colon);
+    (void)match_any({TokenType::Colon, TokenType::TimeSep});  // Optional separator for readability
     state_ = determine_selector_type();
 }
 
@@ -289,15 +289,133 @@ std::optional<DateRange> Parser::parse_month_range() {
     int8_t start_month = static_cast<int8_t>(current().as_int());
     advance();
 
+    // Check if followed by weekday (Mar Su[-1] pattern - n-th weekday in month)
+    if (current().type == TokenType::Weekday) {
+        int8_t weekday = static_cast<int8_t>(current().as_int());
+        advance();
+
+        int8_t nth = 0;
+        // Check for [n] constraint
+        if (match(TokenType::OpenBracket)) {
+            bool negative = match(TokenType::RangeSep);
+            if (current().type == TokenType::Number) {
+                nth = static_cast<int8_t>(current().as_int());
+                if (negative) nth = -nth;
+                advance();
+            }
+            (void)match(TokenType::CloseBracket);  // Expect but continue if missing
+        }
+
+        // Check for day offset like "+1 day" or "-1 day"
+        int8_t day_offset = 0;
+        if (match(TokenType::Plus)) {
+            if (current().type == TokenType::Number) {
+                day_offset = static_cast<int8_t>(current().as_int());
+                advance();
+                (void)match(TokenType::CalcDay);
+            }
+        } else if (current().type == TokenType::RangeSep && peek().type == TokenType::Number) {
+            advance();  // skip -
+            day_offset = -static_cast<int8_t>(current().as_int());
+            advance();
+            (void)match(TokenType::CalcDay);
+        }
+
+        // Check for range to another month's nth weekday (Mar Su[-1]-Oct Su[-1])
+        if (match(TokenType::RangeSep)) {
+            if (current().type == TokenType::Month) {
+                int8_t end_month = static_cast<int8_t>(current().as_int());
+                advance();
+
+                int8_t end_weekday = weekday;  // Default same weekday
+                int8_t end_nth = nth;
+
+                if (current().type == TokenType::Weekday) {
+                    end_weekday = static_cast<int8_t>(current().as_int());
+                    advance();
+
+                    if (match(TokenType::OpenBracket)) {
+                        bool end_negative = match(TokenType::RangeSep);
+                        if (current().type == TokenType::Number) {
+                            end_nth = static_cast<int8_t>(current().as_int());
+                            if (end_negative) end_nth = -end_nth;
+                            advance();
+                        }
+                        (void)match(TokenType::CloseBracket);
+                    }
+                }
+
+                // Check for day offset on end
+                int8_t end_day_offset = 0;
+                if (match(TokenType::Plus)) {
+                    if (current().type == TokenType::Number) {
+                        end_day_offset = static_cast<int8_t>(current().as_int());
+                        advance();
+                        (void)match(TokenType::CalcDay);
+                    }
+                } else if (current().type == TokenType::RangeSep && peek().type == TokenType::Number) {
+                    advance();
+                    end_day_offset = -static_cast<int8_t>(current().as_int());
+                    advance();
+                    (void)match(TokenType::CalcDay);
+                }
+
+                range.type = DateRange::Type::NthWeekdayRange;
+                range.value = NthWeekdayRange{
+                    start_month, weekday, nth, day_offset,
+                    end_month, end_weekday, end_nth, end_day_offset
+                };
+                return range;
+            }
+        }
+
+        // Single nth weekday in month
+        range.type = DateRange::Type::NthWeekday;
+        range.value = NthWeekday{start_month, weekday, nth, day_offset};
+        return range;
+    }
+
     // Check if followed by day number (month-day range)
     // But NOT if followed by time (number:number pattern like "08:00")
     if (current().type == TokenType::Number && peek().type != TokenType::TimeSep) {
-        auto md_range = parse_monthday_range();
-        if (md_range) {
-            // Reconstruct with the month we already consumed
-            // This is a simplification - actual implementation would need backtracking
-            return md_range;
+        range.type = DateRange::Type::MonthDayRange;
+        int8_t start_day = static_cast<int8_t>(current().as_int());
+        advance();
+
+        MonthDay start{start_month, start_day};
+        MonthDay end = start;
+
+        // Check for range
+        if (match(TokenType::RangeSep)) {
+            if (current().type == TokenType::Month) {
+                end.month = static_cast<int8_t>(current().as_int());
+                advance();
+                if (current().type == TokenType::Number && peek().type != TokenType::TimeSep) {
+                    end.day = static_cast<int8_t>(current().as_int());
+                    advance();
+                }
+            } else if (current().type == TokenType::Number && peek().type != TokenType::TimeSep) {
+                // Same month, different day (Jan 23-25)
+                end.day = static_cast<int8_t>(current().as_int());
+                advance();
+            }
         }
+
+        // Check for step (e.g., /2 for every 2nd day)
+        if (match(TokenType::Slash)) {
+            if (current().type == TokenType::Number) {
+                range.step = static_cast<int8_t>(current().as_int());
+                advance();
+            }
+        }
+
+        // Check for open-ended (+)
+        if (match(TokenType::Plus)) {
+            range.type = DateRange::Type::MonthDayPlus;
+        }
+
+        range.value = std::make_pair(start, end);
+        return range;
     }
 
     range.type = DateRange::Type::MonthRange;
@@ -315,54 +433,6 @@ std::optional<DateRange> Parser::parse_month_range() {
     return range;
 }
 
-std::optional<DateRange> Parser::parse_monthday_range() {
-    // Expects: number (day), already past month
-    if (current().type != TokenType::Number) {
-        return std::nullopt;
-    }
-
-    DateRange range;
-    range.type = DateRange::Type::MonthDayRange;
-
-    MonthDay start, end;
-    start.month = -1;  // Will be filled by caller
-    start.day = static_cast<int8_t>(current().as_int());
-    advance();
-
-    end = start;
-    int8_t step = 1;
-
-    // Check for range
-    if (match(TokenType::RangeSep)) {
-        if (current().type == TokenType::Month) {
-            end.month = static_cast<int8_t>(current().as_int());
-            advance();
-            if (current().type == TokenType::Number) {
-                end.day = static_cast<int8_t>(current().as_int());
-                advance();
-            }
-        } else if (current().type == TokenType::Number) {
-            end.day = static_cast<int8_t>(current().as_int());
-            advance();
-        }
-
-        // Check for step (e.g., Jan 01-31/8 for every 8th day)
-        if (match(TokenType::Slash)) {
-            if (current().type == TokenType::Number) {
-                step = static_cast<int8_t>(current().as_int());
-                advance();
-            }
-        }
-    }
-
-    // Store step in range (using a tuple or extend MonthDayRange)
-    // For now, step is parsed but needs proper storage in types.hpp
-    (void)step;  // TODO: Store step in DateRange
-
-    range.value = std::make_pair(start, end);
-    return range;
-}
-
 void Parser::process_week_selector() {
     expect(TokenType::Week, "Expected 'week' keyword");
 
@@ -373,7 +443,7 @@ void Parser::process_week_selector() {
         }
     } while (match(TokenType::ListSep));
 
-    (void)match(TokenType::Colon);
+    (void)match_any({TokenType::Colon, TokenType::TimeSep});  // Optional separator for readability
     state_ = determine_selector_type();
 }
 
@@ -597,6 +667,11 @@ std::optional<TimeRange> Parser::parse_time_range() {
                 range.start.type == TimeValue::Type::Fixed &&
                 range.end.minutes < range.start.minutes) {
                 range.wraps_midnight = true;
+            }
+
+            // Check for open-end after range (10:00-18:00+)
+            if (match(TokenType::Plus)) {
+                range.end.open_end = true;
             }
         }
     }

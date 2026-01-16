@@ -162,21 +162,46 @@ struct WeekRange {
     int8_t end;    // 1-53
 };
 
+// N-th weekday in a month (e.g., Nov Th[4] = 4th Thursday in November)
+struct NthWeekday {
+    int8_t month;       // 0-11
+    int8_t weekday;     // 0=Su, 1=Mo, ..., 6=Sa
+    int8_t nth;         // 1-5 or -1 to -5 (negative = from end)
+    int8_t day_offset;  // +/- days after the n-th weekday
+};
+
+// Range of n-th weekdays (e.g., Mar Su[-1]-Oct Su[-1])
+struct NthWeekdayRange {
+    int8_t start_month;
+    int8_t start_weekday;
+    int8_t start_nth;
+    int8_t start_day_offset;
+    int8_t end_month;
+    int8_t end_weekday;
+    int8_t end_nth;
+    int8_t end_day_offset;
+};
+
 // Date range for month/day selectors
 struct DateRange {
     enum class Type : uint8_t {
-        MonthRange,      // Jan-Mar
-        MonthDayRange,   // Jan 1 - Mar 15
-        Easter,          // easter +3 days
-        WeekRange        // week 01-10
+        MonthRange,        // Jan-Mar
+        MonthDayRange,     // Jan 1 - Mar 15
+        MonthDayPlus,      // Jan 1+ (open-ended)
+        Easter,            // easter +3 days
+        WeekRange,         // week 01-10
+        NthWeekday,        // Nov Th[4]
+        NthWeekdayRange    // Mar Su[-1]-Oct Su[-1]
     };
 
     Type type;
     std::variant<
         MonthRange,                          // MonthRange: start_month, end_month
-        std::pair<MonthDay, MonthDay>,       // MonthDayRange
+        std::pair<MonthDay, MonthDay>,       // MonthDayRange/MonthDayPlus
         int8_t,                               // Easter offset in days
-        WeekRange                             // WeekRange: start_week, end_week
+        WeekRange,                            // WeekRange: start_week, end_week
+        NthWeekday,                           // NthWeekday
+        NthWeekdayRange                       // NthWeekdayRange
     > value;
     int8_t step = 1;  // For week 01-10/2
 };

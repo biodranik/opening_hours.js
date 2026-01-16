@@ -66,6 +66,9 @@ private:
     // Try to match string (case-insensitive)
     [[nodiscard]] bool match_string(std::string_view str);
 
+    // Match exact bytes (for UTF-8 sequences)
+    [[nodiscard]] bool match_bytes(std::string_view bytes);
+
     // Add warning
     void warn(std::string_view message);
 

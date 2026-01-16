@@ -43,19 +43,22 @@ bool is_alnum(char c) {
 const std::vector<Tokenizer::CorrectionEntry>& Tokenizer::get_corrections() {
     static const std::vector<CorrectionEntry> corrections = {
         // Common separators - handled in try_operator now
-        {"to", "-"}, {"till", "-"}, {"until", "-"},
+        {"to", "-"}, {"till", "-"}, {"until", "-"}, {"bis", "-"},
         {"and", ","}, {"&", ","},
+        {"as", "-"}, {"às", "-"}, {"ás", "-"}, {"a", "-"},  // Portuguese/Spanish
+        {"до", "-"},  // Russian "to"
 
         // Common keywords
         {"always", "24/7"}, {"nonstop", "24/7"}, {"24x7", "24/7"},
-        {"daily", "Mo-Su"}, {"everyday", "Mo-Su"},
+        {"daily", "Mo-Su"}, {"everyday", "Mo-Su"}, {"alldays", "Mo-Su"},
         {"weekends", "Sa,Su"}, {"weekend", "Sa,Su"},
+        {"weekdays", "Mo-Fr"}, {"weekday", "Mo-Fr"},
         {"holidays", "PH"}, {"holiday", "PH"},
-        {"midnight", "00:00"}, {"midday", "12:00"},
+        {"midnight", "00:00"}, {"midday", "12:00"}, {"noon", "12:00"},
 
         // German
         {"täglich", "Mo-Su"}, {"feiertag", "PH"}, {"feiertagen", "PH"},
-        {"geschlossen", "off"}, {"geöffnet", ""},
+        {"geschlossen", "off"}, {"geöffnet", ""}, {"uhr", ""},
 
         // Weekday long forms (English)
         {"sunday", "Su"}, {"monday", "Mo"}, {"tuesday", "Tu"},
@@ -67,10 +70,27 @@ const std::vector<Tokenizer::CorrectionEntry>& Tokenizer::get_corrections() {
         // German weekdays
         {"sonntag", "Su"}, {"montag", "Mo"}, {"dienstag", "Tu"},
         {"mittwoch", "We"}, {"donnerstag", "Th"}, {"freitag", "Fr"}, {"samstag", "Sa"},
+        {"so", "Su"}, {"di", "Tu"}, {"mi", "We"}, {"do", "Th"},
 
         // French weekdays
         {"dimanche", "Su"}, {"lundi", "Mo"}, {"mardi", "Tu"},
         {"mercredi", "We"}, {"jeudi", "Th"}, {"vendredi", "Fr"}, {"samedi", "Sa"},
+        {"dim", "Su"}, {"lun", "Mo"}, {"mar", "Tu"}, {"mer", "We"},
+        {"jeu", "Th"}, {"ven", "Fr"}, {"sam", "Sa"},
+
+        // Spanish weekdays
+        {"domingo", "Su"}, {"lunes", "Mo"}, {"martes", "Tu"},
+        {"miércoles", "We"}, {"miercoles", "We"}, {"jueves", "Th"},
+        {"viernes", "Fr"}, {"sábado", "Sa"}, {"sabado", "Sa"},
+
+        // Italian weekdays
+        {"domenica", "Su"}, {"lunedì", "Mo"}, {"lunedi", "Mo"},
+        {"martedì", "Tu"}, {"martedi", "Tu"}, {"mercoledì", "We"}, {"mercoledi", "We"},
+        {"giovedì", "Th"}, {"giovedi", "Th"}, {"venerdì", "Fr"}, {"venerdi", "Fr"},
+
+        // Portuguese weekdays
+        {"domingo", "Su"}, {"segunda", "Mo"}, {"terça", "Tu"}, {"terca", "Tu"},
+        {"quarta", "We"}, {"quinta", "Th"}, {"sexta", "Fr"},
 
         // Month long forms
         {"january", "Jan"}, {"february", "Feb"}, {"march", "Mar"},
@@ -81,8 +101,12 @@ const std::vector<Tokenizer::CorrectionEntry>& Tokenizer::get_corrections() {
         // Time variables
         {"sundown", "sunset"},
 
-        // AM/PM markers (handled specially in try_number)
-        {"hrs", ""}, {"h", ""}, {"uhr", ""},
+        // Time unit markers (to be ignored)
+        {"hrs", ""}, {"h", ""}, {"hr", ""}, {"hour", ""}, {"hours", ""},
+
+        // Seasons (common non-standard)
+        {"summer", "Jun-Aug"}, {"winter", "Dec-Feb"},
+        {"spring", "Mar-May"}, {"autumn", "Sep-Nov"}, {"fall", "Sep-Nov"},
     };
     return corrections;
 }
@@ -250,23 +274,81 @@ std::optional<Token> Tokenizer::try_keyword() {
 }
 
 std::optional<Token> Tokenizer::try_number() {
-    if (!is_digit(current())) {
+    // Check for full-width digits (０-９) = EF BC 90 to EF BC 99
+    bool is_fullwidth = false;
+    if (static_cast<unsigned char>(current()) == 0xef &&
+        pos_ + 2 < input_.size() &&
+        static_cast<unsigned char>(input_[pos_ + 1]) == 0xbc) {
+        unsigned char third = static_cast<unsigned char>(input_[pos_ + 2]);
+        if (third >= 0x90 && third <= 0x99) {
+            is_fullwidth = true;
+        }
+    }
+
+    if (!is_digit(current()) && !is_fullwidth) {
         return std::nullopt;
     }
 
     size_t start = pos_;
+    int32_t value = 0;
 
-    // Collect digits
-    while (!at_end() && is_digit(current())) {
-        advance();
+    // Collect digits (both regular and full-width)
+    while (!at_end()) {
+        if (is_digit(current())) {
+            value = value * 10 + (current() - '0');
+            advance();
+        } else if (static_cast<unsigned char>(current()) == 0xef &&
+                   pos_ + 2 < input_.size() &&
+                   static_cast<unsigned char>(input_[pos_ + 1]) == 0xbc) {
+            unsigned char third = static_cast<unsigned char>(input_[pos_ + 2]);
+            if (third >= 0x90 && third <= 0x99) {
+                value = value * 10 + (third - 0x90);
+                advance(3);
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
     }
 
-    std::string_view num_str = input_.substr(start, pos_ - start);
-    int32_t value = 0;
-    std::from_chars(num_str.data(), num_str.data() + num_str.size(), value);
+    // Check for AM/PM suffix or 'h' for hour marker (case insensitive)
+    bool is_pm = false;
+    bool has_ampm = false;
+    if (!at_end()) {
+        char c1 = std::tolower(static_cast<unsigned char>(current()));
+        char c2 = std::tolower(static_cast<unsigned char>(peek()));
 
-    // Check if it's a year (4 digits, >= 1900)
-    if (num_str.size() == 4 && value >= 1900) {
+        if ((c1 == 'a' && c2 == 'm') || (c1 == 'p' && c2 == 'm')) {
+            is_pm = (c1 == 'p');
+            has_ampm = true;
+            advance(2);
+        } else if (c1 == 'a' || c1 == 'p') {
+            // Just 'a' or 'p' followed by non-alpha
+            if (!is_alpha(c2)) {
+                is_pm = (c1 == 'p');
+                has_ampm = true;
+                advance();
+            }
+        } else if (c1 == 'h' && !is_alpha(c2)) {
+            // 'h' as hour marker (e.g., 07h, 22h)
+            advance();  // Skip 'h', value stays as-is
+        }
+    }
+
+    // Adjust for PM (add 12 hours if not 12, 12pm stays 12, 12am becomes 0)
+    if (has_ampm) {
+        if (is_pm && value < 12) {
+            value += 12;
+        } else if (!is_pm && value == 12) {
+            value = 0;
+        }
+    }
+
+    // Check if it's a year (4 digits, >= 1900, not modified by AM/PM)
+    size_t digit_count = pos_ - start;
+    if (is_fullwidth) digit_count = digit_count / 3;  // Each full-width char is 3 bytes
+    if (!has_ampm && digit_count == 4 && value >= 1900) {
         return Token{TokenType::Year, value, start};
     }
 
@@ -279,21 +361,21 @@ std::optional<Token> Tokenizer::try_comment() {
     // Unicode quotes will be handled via string matching
     if (c != '"' && c != '\'') {
         // Check for Unicode quotes (multi-byte UTF-8)
-        if (!match_string("\xe2\x80\x9c") &&  // Left double quote "
-            !match_string("\xe2\x80\x9d") &&  // Right double quote "
-            !match_string("\xe2\x80\x9e")) {  // Double low quote „
+        if (!match_bytes("\xe2\x80\x9c") &&  // Left double quote "
+            !match_bytes("\xe2\x80\x9d") &&  // Right double quote "
+            !match_bytes("\xe2\x80\x9e")) {  // Double low quote „
             return std::nullopt;
         }
-        // Unicode quote matched, pos_ advanced by match_string
+        // Unicode quote matched, pos_ advanced by match_bytes
         size_t start = pos_ - 3;  // Account for 3-byte UTF-8 sequence
         size_t content_start = pos_;
 
         // Find closing quote
         while (!at_end()) {
             if (current() == '"' || current() == '\'' ||
-                match_string("\xe2\x80\x9c") ||
-                match_string("\xe2\x80\x9d") ||
-                match_string("\xe2\x80\x9e")) {
+                match_bytes("\xe2\x80\x9c") ||
+                match_bytes("\xe2\x80\x9d") ||
+                match_bytes("\xe2\x80\x9e")) {
                 break;
             }
             advance();
@@ -336,10 +418,37 @@ std::optional<Token> Tokenizer::try_operator() {
         return Token{TokenType::FallbackSep, 0, start};
     }
 
-    // Check for Unicode dashes (UTF-8 encoded)
+    // Check for Unicode dashes and special characters (UTF-8 encoded)
     // En-dash (–) = E2 80 93, Em-dash (—) = E2 80 94
-    if (match_string("\xe2\x80\x93") || match_string("\xe2\x80\x94")) {
+    // Minus sign (−) = E2 88 92
+    // Arrow (→) = E2 86 92
+    if (match_bytes("\xe2\x80\x93") || match_bytes("\xe2\x80\x94") ||
+        match_bytes("\xe2\x88\x92") || match_bytes("\xe2\x86\x92")) {
         return Token{TokenType::RangeSep, 0, start};
+    }
+
+    // Full-width colon (：) = EF BC 9A
+    if (match_bytes("\xef\xbc\x9a")) {
+        return Token{TokenType::TimeSep, 0, start};
+    }
+
+    // Full-width tilde (～) = EF BD 9E, Wave dash = E3 80 9C
+    // Regular tilde (~) handled below
+    if (match_bytes("\xef\xbd\x9e") || match_bytes("\xe3\x80\x9c")) {
+        return Token{TokenType::RangeSep, 0, start};
+    }
+
+    // Full-width numbers (０-９) are common in Japanese
+    // Check for full-width digits and convert to regular digits
+    // ０ = EF BC 90 through ９ = EF BC 99
+    if (static_cast<unsigned char>(c) == 0xef &&
+        pos_ + 2 < input_.size() &&
+        static_cast<unsigned char>(input_[pos_ + 1]) == 0xbc) {
+        unsigned char third = static_cast<unsigned char>(input_[pos_ + 2]);
+        if (third >= 0x90 && third <= 0x99) {
+            // This is a full-width digit, let try_number handle it
+            return std::nullopt;
+        }
     }
 
     // Single character operators
@@ -347,7 +456,19 @@ std::optional<Token> Tokenizer::try_operator() {
         case ':':
             advance();
             return Token{TokenType::TimeSep, 0, start};
+        case '.':
+            // Period can be time separator (06.30 instead of 06:30)
+            // Only treat as time separator if surrounded by digits
+            if (pos_ > 0 && is_digit(input_[pos_ - 1]) && is_digit(peek())) {
+                advance();
+                return Token{TokenType::TimeSep, 0, start};
+            }
+            return std::nullopt;
         case '-':
+            advance();
+            return Token{TokenType::RangeSep, 0, start};
+        case '~':
+            // Tilde as range separator (common in Asian locales)
             advance();
             return Token{TokenType::RangeSep, 0, start};
         case ',':
@@ -394,6 +515,20 @@ bool Tokenizer::match_string(std::string_view str) {
         return false;
     }
     advance(str.size());
+    return true;
+}
+
+// Match exact bytes (for UTF-8 sequences)
+bool Tokenizer::match_bytes(std::string_view bytes) {
+    if (pos_ + bytes.size() > input_.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        if (input_[pos_ + i] != bytes[i]) {
+            return false;
+        }
+    }
+    advance(bytes.size());
     return true;
 }
 

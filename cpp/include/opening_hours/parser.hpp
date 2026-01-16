@@ -74,7 +74,6 @@ private:
     // Selector parsing helpers
     [[nodiscard]] std::optional<YearRange> parse_year_range();
     [[nodiscard]] std::optional<DateRange> parse_month_range();
-    [[nodiscard]] std::optional<DateRange> parse_monthday_range();
     [[nodiscard]] std::optional<int8_t> parse_week_number();
     [[nodiscard]] std::optional<WeekdayRange> parse_weekday_range();
     [[nodiscard]] std::optional<HolidaySelector> parse_holiday();

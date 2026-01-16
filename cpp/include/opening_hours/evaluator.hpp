@@ -124,6 +124,11 @@ private:
         std::chrono::year_month_day date,
         int16_t minutes
     );
+
+    // Helper to calculate the nth weekday in a month
+    [[nodiscard]] static std::optional<std::chrono::year_month_day> calculate_nth_weekday(
+        int year, int month, int weekday, int nth
+    );
 };
 
 }  // namespace opening_hours

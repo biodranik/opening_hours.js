@@ -122,11 +122,9 @@ export default function(value, nominatim_object, optional_conf_parm) {
 
     const minutes_in_day = 60 * 24;
     const msec_in_day    = 1000 * 60 * minutes_in_day;
-    // let msec_in_week   = msec_in_day * 7;
 
     const library_name   = 'opening_hours.js';
     const repository_url = 'https://github.com/opening-hours/' + library_name;
-    // let issues_url     = repository_url + '/issues?state=open';
     /* }}} */
 
     /* Translation function {{{ */
@@ -135,28 +133,17 @@ export default function(value, nominatim_object, optional_conf_parm) {
 
     const t = function(str, variables) {
         // Use i18n for German translations, fallback to built-in lang for others
-        if (typeof locale === 'string' && ['de'].indexOf(locale) !== -1) {
-            let translatorFunction;
-            if (i18n.language !== locale) {
-                translatorFunction = i18n.getFixedT(locale);
-            } else {
-                translatorFunction = i18n.t;
-            }
-            const text = translatorFunction('opening_hours:texts.' + str, variables);
-            return text;
+        if (typeof locale === 'string' && ['de'].includes(locale)) {
+            const translatorFunction = i18n.language !== locale
+                ? i18n.getFixedT(locale)
+                : i18n.t;
+            return translatorFunction('opening_hours:texts.' + str, variables);
         }
 
         // Fallback for non-German locales
-        let text = lang[str];
-        if (typeof text === 'undefined') {
-            text = str;
-        }
-        return text.replace(/{{([^{}]*)}}/g, function (match, c) {
-            return typeof variables[c] !== 'undefined'
-                ? variables[c]
-                : match
-                ;
-            }
+        const text = lang[str] ?? str;
+        return text.replace(/{{([^{}]*)}}/g, (match, c) =>
+            variables[c] !== undefined ? variables[c] : match
         );
     };
     /* }}} */
@@ -168,18 +155,9 @@ export default function(value, nominatim_object, optional_conf_parm) {
      * Required to reasonably calculate 'sunrise' and holidays.
      */
     let location_cc, location_state, lat, lon;
-    if (typeof nominatim_object === 'object' && nominatim_object !== null) {
-        if (typeof nominatim_object.address === 'object') {
-            if (typeof nominatim_object.address.country_code === 'string') {
-                location_cc = nominatim_object.address.country_code;
-            }
-            if (typeof nominatim_object.address.state === 'string') {
-                location_state = nominatim_object.address.state;
-            } else if (typeof nominatim_object.address.county === 'string') {
-                location_state = nominatim_object.address.county;
-            }
-        }
-
+    if (nominatim_object && typeof nominatim_object === 'object') {
+        location_cc = nominatim_object.address?.country_code;
+        location_state = nominatim_object.address?.state ?? nominatim_object.address?.county;
         if (typeof nominatim_object.lon === 'string' && typeof nominatim_object.lat === 'string') {
             lat = nominatim_object.lat;
             lon = nominatim_object.lon;
@@ -228,7 +206,7 @@ export default function(value, nominatim_object, optional_conf_parm) {
         }
         if (checkOptionalConfParm('warnings_severity', 'number')) {
             warnings_severity = optional_conf_parm['warnings_severity'];
-            if ([ 0, 1, 2, 3, 4, 5, 6, 7 ].indexOf(warnings_severity) === -1) {
+            if (![0, 1, 2, 3, 4, 5, 6, 7].includes(warnings_severity)) {
                 throw t('warnings severity', { 'severity': warnings_severity, 'allowed': '[ 0, 1, 2, 3, 4, 5, 6, 7 ]' });
             }
         }
@@ -267,7 +245,7 @@ export default function(value, nominatim_object, optional_conf_parm) {
         } else {
             oh_mode = 0;
         }
-    } else if ([ 0, 1, 2 ].indexOf(oh_mode) === -1) {
+    } else if (![0, 1, 2].includes(oh_mode)) {
         throw t('conf param mode invalid', { 'given': oh_mode, 'allowed': '[ 0, 1, 2 ]' });
     }
 
@@ -406,14 +384,9 @@ export default function(value, nominatim_object, optional_conf_parm) {
                     build_from_token_rule: rule.build_from_token_rule,
                 };
 
-                for (let dselg = 0; dselg < rule.date.length; dselg++) {
-                    wrapselectors.date.push([]);
-                    for (let dsel = 0; dsel < rule.date[dselg].length; dsel++) {
-                        wrapselectors.date[wrapselectors.date.length-1].push(
-                                generateDateShifter(rule.date[dselg][dsel], -msec_in_day)
+                wrapselectors.date = rule.date.map(group =>
+                    group.map(sel => generateDateShifter(sel, -msec_in_day))
                             );
-                    }
-                }
 
                 rules.push(wrapselectors);
             }
@@ -430,24 +403,11 @@ export default function(value, nominatim_object, optional_conf_parm) {
      * :returns: Regex key from osm_tag_defaults e.g. opening_hours:.*
      */
     function getRegexKeyForKeyFromOsmDefaults(key) {
-        let regex_key;
-        let exact_match = false;
-
-        Object.keys(osm_tag_defaults).forEach(function (osm_key) {
-            if (exact_match === true) {
-                return;
+        // Check for exact match first
+        if (osm_tag_defaults[key]) return key;
+        // Then check regex patterns
+        return Object.keys(osm_tag_defaults).find(osm_key => new RegExp(osm_key).test(key));
             }
-            if (key === osm_key) { // Exact match.
-                regex_key = osm_key;
-                // We can't just return here as some old browsers
-                // don't interpret it as a final return (like a loop break)
-                exact_match = true;
-            } else if (new RegExp(osm_key).test(key)) {
-                regex_key = osm_key;
-            }
-        });
-        return regex_key;
-    }
     /* }}} */
 
     /* Check given element in optional_conf_parm. {{{
@@ -785,18 +745,9 @@ export default function(value, nominatim_object, optional_conf_parm) {
         if (typeof token_from_map === 'object') {
             return token_from_map;
         }
-        Object.keys(word_error_correction).forEach(function (comment) {
-            if (correctWordOrToken) {
-                return;
-            }
-            Object.keys(word_error_correction[comment]).forEach(function (old_val) {
-                if (correctWordOrToken) {
-                    return;
-                }
+        for (const [comment, corrections] of Object.entries(word_error_correction)) {
+            for (const [old_val, val] of Object.entries(corrections)) {
                 if (new RegExp('^' + old_val + '$').test(word)) {
-                    const val = word_error_correction[comment][old_val];
-                    // Replace wrong words or characters with correct ones.
-                    // This will return a string which is then being tokenized.
                     if (!done_with_warnings) {
                         parsing_warnings.push([
                             -1,
@@ -804,10 +755,10 @@ export default function(value, nominatim_object, optional_conf_parm) {
                             t(comment, {'ko': word, 'ok': val}),
                         ]);
                     }
-                    correctWordOrToken = val;
+                    return val;
                 }
-            });
-        });
+            }
+        }
         return correctWordOrToken;
     }
     /* }}} */
@@ -938,12 +889,11 @@ export default function(value, nominatim_object, optional_conf_parm) {
                 for (let i = 0; i < used_selectors_types_array[nrule].length - 1; i++) {
                     const selector_type = used_selectors_types_array[nrule][i];
                     const next_selector_type = used_selectors_types_array[nrule][i+1];
-                    if (   (   wide_range_selector_order.indexOf(selector_type)       !== -1
-                            && wide_range_selector_order.indexOf(next_selector_type)  !== -1
-                        ) || ( small_range_selector_order.indexOf(selector_type)      !== -1
-                            && small_range_selector_order.indexOf(next_selector_type) !== -1)
-                        ) {
-
+                    const bothInWide = wide_range_selector_order.includes(selector_type) &&
+                                       wide_range_selector_order.includes(next_selector_type);
+                    const bothInSmall = small_range_selector_order.includes(selector_type) &&
+                                        small_range_selector_order.includes(next_selector_type);
+                    if (bothInWide || bothInSmall) {
                         if (new_tokens[nrule][0][used_selectors[nrule][selector_type][0]][0] === ':') {
                             parsing_warnings.push([nrule, used_selectors[nrule][selector_type][0],
                                 t('separator_for_readability')
@@ -982,7 +932,7 @@ export default function(value, nominatim_object, optional_conf_parm) {
                             const week_day = rule_infos[nrule]['week_days'][i];
                                 // console.log(rule_infos[nrule+1]['week_days']);
                                 // console.log(week_day);
-                            if (rule_infos[nrule+1]['week_days'].indexOf(week_day === 6 ? 0 : week_day+1) !== -1) {
+                            if (rule_infos[nrule+1]['week_days'].includes(week_day === 6 ? 0 : week_day+1)) {
                                 next_rule_selects_next_day = true;
                                 break;
                             }
@@ -1046,12 +996,8 @@ export default function(value, nominatim_object, optional_conf_parm) {
                    )
                 ) {
 
-                const keys_with_warn_for_PH_missing = [];
-                Object.keys(osm_tag_defaults).forEach(function (key) {
-                    if (osm_tag_defaults[key]['warn_for_PH_missing']) {
-                        keys_with_warn_for_PH_missing.push(key);
-                    }
-                });
+                const keys_with_warn_for_PH_missing = Object.keys(osm_tag_defaults)
+                    .filter(key => osm_tag_defaults[key]['warn_for_PH_missing']);
                 parsing_warnings.push([ -1, 0,
                     t('public holiday', { 'part2': (typeof oh_key !== 'string'
                         ? t('public holiday part2', {'keys': keys_with_warn_for_PH_missing.join(', ')}) : '')})
@@ -1076,12 +1022,8 @@ export default function(value, nominatim_object, optional_conf_parm) {
         }
         done_with_warnings = true;
 
-        const warnings = [];
         // FIXME: Sort based on parsing_warnings[1], tricky …
-        for (let i = 0; i < parsing_warnings.length; i++) {
-            warnings.push( formatWarnErrorMessage(parsing_warnings[i][0], parsing_warnings[i][1], parsing_warnings[i][2], parsing_warnings[i][3]) );
-        }
-        return warnings;
+        return parsing_warnings.map(w => formatWarnErrorMessage(w[0], w[1], w[2], w[3]));
     }
 
     /* Helpers for getWarnings {{{ */
@@ -1189,22 +1131,15 @@ export default function(value, nominatim_object, optional_conf_parm) {
 
         }
 
-        Object.keys(default_prettify_conf).forEach(function (key) {
-            if (typeof user_conf[key] === 'undefined') {
-                user_conf[key] = default_prettify_conf[key];
-            }
-        });
+        user_conf = { ...default_prettify_conf, ...user_conf };
 
         // use months, weekdays for locales 'en' and 'all'
-        // otherwise use Date.toLocaleString, see https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toLocaleString
-        const _is_en_or_all = (user_conf['locale'] === 'en' || user_conf['locale'] === 'all') && user_conf['date_format'] === 'short';
-        const months_local = _is_en_or_all ? months : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(function(month) {
-            return new Date(2018, month - 1, 1).toLocaleString(user_conf['locale'], {month: user_conf['date_format']});
-        });
-        const weekdays_local = _is_en_or_all ? weekdays : [1, 2, 3, 4, 5, 6, 7].map(function(weekday) {
-            // 2017-01-01 is Sunday
-            return new Date(2017, 0, weekday).toLocaleString(user_conf['locale'], {weekday: user_conf['date_format']});
-        });
+        // otherwise use Date.toLocaleString
+        const _is_en_or_all = ['en', 'all'].includes(user_conf['locale']) && user_conf['date_format'] === 'short';
+        const months_local = _is_en_or_all ? months :
+            Array.from({length: 12}, (_, i) => new Date(2018, i, 1).toLocaleString(user_conf['locale'], {month: user_conf['date_format']}));
+        const weekdays_local = _is_en_or_all ? weekdays :
+            Array.from({length: 7}, (_, i) => new Date(2017, 0, i + 1).toLocaleString(user_conf['locale'], {weekday: user_conf['date_format']}));
 
         for (let nrule = 0; nrule < new_tokens.length; nrule++) {
             if (new_tokens[nrule][0].length === 0) continue;
@@ -1292,7 +1227,7 @@ export default function(value, nominatim_object, optional_conf_parm) {
                             prettified_group_value[i][1] = prettified_group_value[i][1].replace(new RegExp(month, 'g'), months_local[key]);
                         });
                     } else {
-                        const prettifiedValueIsProbablyTranslatable = prettified_group_value[i][1].indexOf(':') === -1;
+                        const prettifiedValueIsProbablyTranslatable = !prettified_group_value[i][1].includes(':');
                         if (prettifiedValueIsProbablyTranslatable) {
                             prettified_group_value[i][1] = translatorFunction(['opening_hours:pretty.' + prettified_group_value[i][1], prettified_group_value[i][1]]);
                         }
@@ -1494,23 +1429,6 @@ export default function(value, nominatim_object, optional_conf_parm) {
 
         return at;
     }
-
-    /* Not used
-    function get_last_token_pos_in_token_group(tokens, at, last_at) {
-        for (at++; at < last_at; at++) {
-            if (typeof tokens[at] === 'object') {
-                if (typeof tokens[at][3] === 'string'
-                        || tokens[at][1] === 'comment'
-                        || tokens[at][1] === 'state'){
-
-                        return at - 1;
-                }
-            }
-        }
-        return last_at;
-    }
-    */
-
     /* }}} */
 
     // helper functions for sub parser {{{
@@ -2061,35 +1979,22 @@ export default function(value, nominatim_object, optional_conf_parm) {
      * :returns: Time in minutes on suggest, throws an exception otherwise.
     */
     function parseTimevarCalc(tokens, at) {
-        let error;
-        if (matchTokens(tokens, at+2, '+') || matchTokens(tokens, at+2, '-')) {
-            if (matchTokens(tokens, at+3, 'number', 'timesep', 'number')) {
-                if (matchTokens(tokens, at+6, ')')) {
-                    const add_or_subtract = tokens[at+2][0] === '+' ? '1' : '-1';
-                    const minutes = getMinutesByHoursMinutes(tokens, nrule, at+3) * add_or_subtract;
-                    if (minutes === 0)
-                        parsing_warnings.push([ nrule, at+5, t('zero calculation') ]
-                            );
-                    return minutes;
-                } else {
-                    error = [ at+6, '. ' + t('missing', {'symbol': ')'}) + '.'];
+        if (!matchTokens(tokens, at+2, '+') && !matchTokens(tokens, at+2, '-')) {
+            throw formatWarnErrorMessage(nrule, at+2, t('calculation syntax') + '. ' + t('expected', {'symbol': '+" or "-'}));
                 }
-            } else if (matchTokens(tokens, at+3, 'number') && matchTokens(tokens, at+4, ')')) {
-                // User likely meant hours without minutes, e.g. (sunset-1) instead of (sunset-01:00)
-                const hours = ('0' + tokens[at+3][0]).slice(-2);
-                const suggestion = '(' + tokens[at+1][0] + tokens[at+2][0] + hours + ':00)';
-                throw formatWarnErrorMessage(nrule, at+3,
-                    t('time offset hours only', { suggestion: suggestion }));
-            } else {
-                error = [ at+5, ' ' + t('(time)') + '.'];
+        if (!matchTokens(tokens, at+3, 'number', 'timesep', 'number')) {
+            throw formatWarnErrorMessage(nrule, at+5, t('calculation syntax') + ' ' + t('(time)') + '.');
             }
-        } else {
-            error = [ at+2, '. ' + t('expected', {'symbol': '+" or "-'})];
+        if (!matchTokens(tokens, at+6, ')')) {
+            throw formatWarnErrorMessage(nrule, at+6, t('calculation syntax') + '. ' + t('missing', {'symbol': ')'}) + '.');
         }
 
-        if (error)
-            throw formatWarnErrorMessage(nrule, error[0],
-                 t('calculation syntax')+ error[1]);
+        const sign = tokens[at+2][0] === '+' ? 1 : -1;
+        const minutes = getMinutesByHoursMinutes(tokens, nrule, at+3) * sign;
+        if (minutes === 0) {
+            parsing_warnings.push([nrule, at+5, t('zero calculation')]);
+        }
+        return minutes;
     }
     /* }}} */
     /* }}} */
@@ -2248,17 +2153,15 @@ export default function(value, nominatim_object, optional_conf_parm) {
                     weekday_from = tmp + 1;
                     inside = false;
                 }
-                const weekday_list = Array.apply(0, Array(weekday_to - weekday_from + 1)).map(function (_, index) {
-                    return index + weekday_to;
-                });
-                if (typeof rule_infos[nrule] === 'undefined') {
-                    rule_infos[nrule] = {};
-                }
-                if (typeof rule_infos[nrule]['week_days'] === 'object') {
-                    Array.prototype.push.apply(rule_infos[nrule]['week_days'], weekday_list);
-                } else {
-                    rule_infos[nrule]['week_days'] = weekday_list;
-                }
+                const weekday_list = Array.from(
+                    {length: weekday_to - weekday_from + 1},
+                    (_, i) => i + weekday_to
+                );
+                rule_infos[nrule] = rule_infos[nrule] ?? {};
+                rule_infos[nrule]['week_days'] = [
+                    ...(rule_infos[nrule]['week_days'] ?? []),
+                    ...weekday_list
+                ];
 
                 if (weekday_to < weekday_from) { // handle full range
                     rule.weekday.push(function() { return [true]; });
@@ -2579,6 +2482,12 @@ export default function(value, nominatim_object, optional_conf_parm) {
     }
     /* }}} */
 
+    /* Get label prefix for holiday offset (PH +1 day / PH -1 day). {{{ */
+    function getHolidayOffsetLabel(offset) {
+        return offset > 0 ? 'Day after ' : offset < 0 ? 'Day before ' : '';
+    }
+    /* }}} */
+
     /* Create a selector function for public holidays (PH). {{{
      *
      * :param applying_holidays: Array of holiday definition objects.
@@ -2586,53 +2495,42 @@ export default function(value, nominatim_object, optional_conf_parm) {
      * :returns: Selector function that checks if a date matches a public holiday.
      */
     function createPublicHolidaySelector(applying_holidays, add_days) {
+        const offsetLabel = getHolidayOffsetLabel(add_days[0]);
         return function(date) {
             const holidays = getApplyingHolidaysForYear(applying_holidays, date.getFullYear(), add_days);
-            // Needs to be calculated each time because of movable days.
-
             const date_num = getValueForDate(date, true);
 
             for (let i = 0; i < holidays.length; i++) {
                 const next_holiday_date_num = getValueForDate(holidays[i][0], true);
 
                 if (date_num < next_holiday_date_num) {
-
                     if (add_days[0] > 0) {
-                        // Calculate the last holiday from previous year to tested against it.
                         const holidays_last_year = getApplyingHolidaysForYear(applying_holidays, date.getFullYear() - 1, add_days);
-                        const last_holiday_last_year = holidays_last_year[holidays_last_year.length - 1];
-                        const last_holiday_last_year_num = getValueForDate(last_holiday_last_year[0], true);
+                        const last_holiday = holidays_last_year[holidays_last_year.length - 1];
+                        const last_holiday_num = getValueForDate(last_holiday[0], true);
 
-                        if (date_num < last_holiday_last_year_num ) {
-                            return [ false, last_holiday_last_year[0] ];
-                        } else if (date_num === last_holiday_last_year_num) {
-                            return [true, dateAtDayMinutes(last_holiday_last_year[0], minutes_in_day),
-                                'Day after ' +last_holiday_last_year[1] ];
+                        if (date_num < last_holiday_num) {
+                            return [false, last_holiday[0]];
+                        } else if (date_num === last_holiday_num) {
+                            return [true, dateAtDayMinutes(last_holiday[0], minutes_in_day), offsetLabel + last_holiday[1]];
                         }
                     }
-
-                    return [ false, holidays[i][0] ];
+                    return [false, holidays[i][0]];
                 } else if (date_num === next_holiday_date_num) {
-                    return [true, new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1),
-                        (add_days[0] > 0 ? 'Day after ' : (add_days[0] < 0 ? 'Day before ' : '')) + holidays[i][1] ];
+                    return [true, new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1), offsetLabel + holidays[i][1]];
                 }
             }
 
             if (add_days[0] < 0) {
-                // Calculate the first holiday from next year to tested against it.
                 const holidays_next_year = getApplyingHolidaysForYear(applying_holidays, date.getFullYear() + 1, add_days);
-                const first_holidays_next_year = holidays_next_year[0];
-                const first_holidays_next_year_num = getValueForDate(first_holidays_next_year[0], true);
-                if (date_num === first_holidays_next_year_num) {
-                    return [true, dateAtDayMinutes(first_holidays_next_year[0], minutes_in_day),
-                        'Day before ' + first_holidays_next_year[1] ];
+                const first_holiday = holidays_next_year[0];
+                const first_holiday_num = getValueForDate(first_holiday[0], true);
+                if (date_num === first_holiday_num) {
+                    return [true, dateAtDayMinutes(first_holiday[0], minutes_in_day), offsetLabel + first_holiday[1]];
                 }
             }
 
-            // continue next year
-            return [ false, new Date(holidays[0][0].getFullYear() + 1,
-                    holidays[0][0].getMonth(),
-                    holidays[0][0].getDate()) ];
+            return [false, new Date(holidays[0][0].getFullYear() + 1, holidays[0][0].getMonth(), holidays[0][0].getDate())];
         };
     }
     /* }}} */
@@ -2679,16 +2577,13 @@ export default function(value, nominatim_object, optional_conf_parm) {
                 const country_holiday_names = country_holidays.map(function(country_holiday) {
                     return country_holiday.name;
                 });
-                matching_holiday.push.apply(matching_holiday, country_holidays);
-                matching_holiday.push.apply(matching_holiday, state_holidays.filter(function is_not_a_country_holiday(state_holiday) {
-                    return country_holiday_names.indexOf(state_holiday.name) === -1;
-                }));
-                matching_holiday.sort(function(h1, h2) {
-                    const h1_year = Object.keys(h1).find(function(k) {return k !== 'name';});
-                    const h2_year = Object.keys(h2).find(function(k) {return k !== 'name';});
+                matching_holiday.push(...country_holidays);
+                matching_holiday.push(...state_holidays.filter(sh => !country_holiday_names.includes(sh.name)));
+                matching_holiday.sort((h1, h2) => {
+                    const h1_year = Object.keys(h1).find(k => k !== 'name');
+                    const h2_year = Object.keys(h2).find(k => k !== 'name');
                     const h1_date = h1[h1_year];
                     const h2_date = h2[h2_year];
-                    // compare both months, or to break a tie both days
                     return (h1_date[0] - h2_date[0]) || (h1_date[1] - h2_date[1]);
                 });
             }
@@ -2701,16 +2596,9 @@ export default function(value, nominatim_object, optional_conf_parm) {
 
             switch (type_of_holidays) {
                 case 'PH':
-                    applying_holidays_for_country.forEach(function (holiday_item) {
-                        /* Holidays in the country-wide scope can be limited to certain states. */
-                        if ('only_states' in holiday_item) {
-                            if (-1 === holiday_item.only_states.indexOf(location_state)) {
-                                return;
-                            }
-                        }
-
-                        matching_holiday.push(holiday_item);
-                    });
+                    matching_holiday = applying_holidays_for_country.filter(h =>
+                        !h.only_states || h.only_states.includes(location_state)
+                    );
                     break;
                 case 'SH':
                     matching_holiday = applying_holidays_for_country;
@@ -2791,52 +2679,37 @@ export default function(value, nominatim_object, optional_conf_parm) {
         /* }}} */
 
         /* Calculation of the spring and autumnal equinoxes (for Public holidays in Japan). {{{ */
-        function springEquinoxCalc(year){
-            if(year >= 1900 && year <= 1923){
-                if(year % 4 === 3) return new Date(year, 2, 22)
-                else return new Date(year, 2, 21)
-            } else if(year >= 1924 && year <= 1959){
-                return new Date(year, 2, 21)
-            } else if(year >= 1960 && year <= 1991){
-                if(year % 4 === 0) return new Date(year, 2, 20)
-                else return new Date(year, 2, 21)
-            } else if(year >= 1992 && year <= 2023){
-                if(year % 4 === 0 || year % 4 === 1) return new Date(year, 2, 20)
-                else return new Date(year, 2, 21)
-            } else if(year >= 2024 && year <= 2055){
-                if(year % 4 === 3) return new Date(year, 2, 21)
-                else return new Date(year, 2, 20)
-            } else if(year >= 2056 && year <= 2091){
-                return new Date(year, 2, 20)
-            } else if(year >= 2092 && year <= 2099){
-                if(year % 4 === 0) return new Date(year, 2, 19)
-                else return new Date(year, 2, 20)
-            }
+        // Data-driven equinox calculation tables: [yearFrom, yearTo, month, defaultDay, mod4ToAltDay]
+        // mod4ToAltDay maps (year % 4) -> alternative day, if entry exists use that day instead of default
+        const springEquinoxRules = [
+            [1900, 1923, 2, 21, {3: 22}],
+            [1924, 1959, 2, 21, {}],
+            [1960, 1991, 2, 21, {0: 20}],
+            [1992, 2023, 2, 21, {0: 20, 1: 20}],
+            [2024, 2055, 2, 20, {3: 21}],
+            [2056, 2091, 2, 20, {}],
+            [2092, 2099, 2, 20, {0: 19}],
+        ];
+        const autumnalEquinoxRules = [
+            [1900, 1919, 8, 24, {0: 23}],
+            [1920, 1947, 8, 24, {0: 23, 1: 23}],
+            [1948, 1979, 8, 23, {3: 24}],
+            [1980, 2011, 8, 23, {}],
+            [2012, 2043, 8, 23, {0: 22}],
+            [2044, 2075, 8, 23, {0: 22, 1: 22}],
+            [2076, 2099, 8, 22, {3: 23}],
+        ];
+
+        function calcEquinox(year, rules) {
+            const rule = rules.find(([from, to]) => year >= from && year <= to);
+            if (!rule) return undefined;
+            const [, , month, defaultDay, mod4Map] = rule;
+            const day = mod4Map[year % 4] ?? defaultDay;
+            return new Date(year, month, day);
         }
 
-        function autumnalEquinoxCalc(year){
-            if(year >= 1900 && year <= 1919){
-                if(year % 4 === 0) return new Date(year, 8, 23)
-                else return new Date(year, 8, 24)
-            } else if(year >= 1920 && year <= 1947){
-                if(year % 4 === 0 || year % 4 === 1) return new Date(year, 8, 23)
-                else return new Date(year, 8, 24)
-            } else if(year >= 1948 && year <= 1979){
-                if(year % 4 === 3) return new Date(year, 8, 24)
-                else return new Date(year, 8, 23)
-            } else if(year >= 1980 && year <= 2011){
-                return new Date(year, 8, 23)
-            } else if(year >= 2012 && year <= 2043){
-                if(year % 4 === 0) return new Date(year, 8, 22)
-                else return new Date(year, 8, 23)
-            }  else if(year >= 2044 && year <= 2075){
-                if(year % 4 === 0 || year % 4 === 1) return new Date(year, 8, 22)
-                else return new Date(year, 8, 23)
-            } else if(year >= 2076 && year <= 2099){
-                if(year % 4 === 3) return new Date(year, 8, 23)
-                else return new Date(year, 8, 22)
-            }
-        }
+        const springEquinoxCalc = year => calcEquinox(year, springEquinoxRules);
+        const autumnalEquinoxCalc = year => calcEquinox(year, autumnalEquinoxRules);
 
         /* Helper functions {{{ */
         function firstWeekdayOfMonth(month, weekday){
@@ -2936,7 +2809,7 @@ export default function(value, nominatim_object, optional_conf_parm) {
     function getApplyingHolidaysForYear(applying_holidays, year, add_days) {
         const movableDays = getMovableEventsForYear(year);
 
-        let sorted_holidays = [];
+        const sorted_holidays = [];
         let next_holiday;
 
         applying_holidays.forEach(function (holiday_item) {
@@ -2973,11 +2846,7 @@ export default function(value, nominatim_object, optional_conf_parm) {
             sorted_holidays.push([ next_holiday, holiday_item.name ]);
         });
 
-        sorted_holidays = sorted_holidays.sort(function(a,b){
-            if (a[0].getTime() < b[0].getTime()) return -1;
-            if (a[0].getTime() > b[0].getTime()) return 1;
-            return 0;
-        });
+        sorted_holidays.sort((a, b) => a[0].getTime() - b[0].getTime());
 
         return sorted_holidays;
     }
@@ -3738,43 +3607,6 @@ export default function(value, nominatim_object, optional_conf_parm) {
                                 }
                             }
 
-                            /* Hack to handle '17:00+,13:00-02:00' {{{ */
-                            /* Not enabled. To complicated, just don‘t use them …
-                             * It gets even crazier …
-                             * Time wrapping over midnight is
-                             * stored in the next internal rule:
-                             * '17:00-00:00 unknown "Specified as open end. Closing time was guessed.", 13:00-00:00 open' // First internal rule.
-                             * + ', ' overwritten part: 00:00-03:00 open + '00:00-02:00 open', // Second internal rule.
-                             */
-
-                            /*
-                            if (
-                                    typeof rules[rule-1] === 'object'
-                                    && rules[rule].build_from_token_rule.toString() === rules[rule-1].build_from_token_rule.toString()
-                                    && typeof rules[rule] === 'object'
-                                    && rules[rule].build_from_token_rule.toString() === rules[rule].build_from_token_rule.toString()
-                                    ) {
-
-                                let last_wrapping_time_selector = rules[rule].time[rules[rule].time.length - 1];
-                                let last_w_res = last_wrapping_time_selector(new Date(date.getTime() - 1));
-                                // console.log(last_w_res);
-
-                                if (    last_w_res[0]
-                                        &&  typeof last_w_res[2] === 'undefined'
-                                        && (typeof last_w_res[2] === 'undefined' || last_w_res[2] === false) // Do not match for 'Tu 23:59-40:00+'
-                                        &&  typeof last_w_res[1] === 'object'
-                                        && date.getTime() === last_w_res[1].getTime()
-                                    ) {
-
-                                    // '05:00-06:00,17:00+,13:00-02:00',
-
-                                    // console.log("17:00+,13:00-02:00 matched.");
-                                    // console.log(JSON.stringify(rules, null, '    '));
-
-                                    resultstate = false;
-                                    unknown     = false;
-                                }
-                            }
                             /* }}} */
                         }
 
@@ -3910,28 +3742,25 @@ export default function(value, nominatim_object, optional_conf_parm) {
     // Simple API {{{
 
     this.getState = function(date) {
-        const it = this.getIterator(date);
-        return it.getState();
+        return this.getStatePair(date ?? new Date())[0];
     };
 
     this.getUnknown = function(date) {
-        const it = this.getIterator(date);
-        return it.getUnknown();
+        return this.getStatePair(date ?? new Date())[2];
     };
 
     this.getStateString = function(date, past) {
-        const it = this.getIterator(date);
-        return it.getStateString(past);
+        const state = this.getStatePair(date ?? new Date());
+        return state[0] ? 'open' : (state[2] ? 'unknown' : (past ? 'closed' : 'close'));
     };
 
     this.getComment = function(date) {
-        const it = this.getIterator(date);
-        return it.getComment();
+        return this.getStatePair(date ?? new Date())[3];
     };
 
     this.getMatchingRule = function(date) {
-        const it = this.getIterator(date);
-        return it.getMatchingRule();
+        const ruleIdx = this.getStatePair(date ?? new Date())[4];
+        return ruleIdx !== undefined ? rules[ruleIdx].build_from_token_rule[2] : undefined;
     };
 
     /* Not available for iterator API {{{ */
@@ -3971,23 +3800,10 @@ export default function(value, nominatim_object, optional_conf_parm) {
     /* }}} */
 
     /* isEqualTo: Check if this opening_hours object has the same meaning as the given opening_hours object. {{{ */
-    this.isEqualTo = function(second_oh_object, start_date) {
-        if (typeof start_date === 'undefined') {
-            start_date = new Date();
-        }
-        let datelimit;
-
-        if (this.isWeekStable() && second_oh_object.isWeekStable()) {
-            datelimit = new Date(start_date.getTime() + msec_in_day * 10);
-        // } else if (this.isWeekStable() !== second_oh_object.isWeekStable()) {
-        //     return [ false,
-        //         {
-        //             'reason': 'isWeekStable do not match',
-        //         }
-        //     ];
-        } else {
-            datelimit = new Date(start_date.getTime() + msec_in_day * 366 * 5);
-        }
+    this.isEqualTo = function(second_oh_object, start_date = new Date()) {
+        const datelimit = this.isWeekStable() && second_oh_object.isWeekStable()
+            ? new Date(start_date.getTime() + msec_in_day * 10)
+            : new Date(start_date.getTime() + msec_in_day * 366 * 5);
 
         const first_it = this.getIterator(start_date);
         const second_it = second_oh_object.getIterator(start_date);
@@ -3996,37 +3812,21 @@ export default function(value, nominatim_object, optional_conf_parm) {
             second_it.advance(datelimit);
 
             const not_equal = [];
-
-            if (first_it.getDate().getTime() !== second_it.getDate().getTime()) {
-                not_equal.push('getDate');
-            }
-
-            if (first_it.getState() !== second_it.getState()) {
-                not_equal.push('getState');
-            }
-
-            if (first_it.getUnknown() !== second_it.getUnknown()) {
-                not_equal.push('getUnknown');
-            }
-
-            if (first_it.getComment() !== second_it.getComment()) {
-                not_equal.push('getComment');
-            }
+            const d1 = first_it.getDate(), d2 = second_it.getDate();
+            if (d1.getTime() !== d2.getTime()) not_equal.push('getDate');
+            if (first_it.getState() !== second_it.getState()) not_equal.push('getState');
+            if (first_it.getUnknown() !== second_it.getUnknown()) not_equal.push('getUnknown');
+            if (first_it.getComment() !== second_it.getComment()) not_equal.push('getComment');
 
             if (not_equal.length) {
-                const deviation_for_time = {};
-                deviation_for_time[first_it.getDate().getTime()] = not_equal;
-                return [ false,
-                    {
+                return [false, {
                         'matching_rule': first_it.getMatchingRule(),
                         'matching_rule_other': second_it.getMatchingRule(),
-                        'deviation_for_time': deviation_for_time,
+                    'deviation_for_time': { [d1.getTime()]: not_equal },
+                }];
                     }
-                ];
             }
-        }
-
-        return [ true ];
+        return [true];
     };
     /* }}} */
     /* }}} */
